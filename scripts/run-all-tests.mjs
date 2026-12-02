@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// run-all-tests.mjs — AutoPrint 统一测试入口 (issue #66, Sprint 6)
+// run-all-tests.mjs — AutoPrint 统一测试入口 (issue #66, #75, Sprint 6)
 //
-// 一键运行 supabase/functions/**/*.test.mjs 全部套件，解析 PASS/FAIL 行，
-// 产出 JUnit XML + JSON 汇总到 test-results/，供 GitHub Actions Checks 逐用例展示。
+// 一键运行 supabase/functions/**/*.test.mjs + scripts/*.test.mjs 全部套件，
+// 解析 PASS/FAIL 行，产出 JUnit XML + JSON 汇总到 test-results/，
+// 供 GitHub Actions Checks 逐用例展示。
+// #75 A1 起新增 scripts/audit-db-security.test.mjs（审计判定逻辑单测，零凭证）。
 //
 // 用法：
 //   node scripts/run-all-tests.mjs              # 跑全部套件，写入 test-results/
@@ -26,6 +28,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..');
 const resultsDir = path.join(repoRoot, 'test-results');
 const functionsDir = path.join(repoRoot, 'supabase', 'functions');
+const scriptsDir = path.join(repoRoot, 'scripts');
 
 const args = process.argv.slice(2);
 const has = (flag) => args.includes(flag);
@@ -103,14 +106,15 @@ function buildXml(suites, totals) {
 }
 
 function main() {
-  const tests = discoverTests(functionsDir, repoRoot);
+  // 两类套件：supabase/functions 下的集成/单测 + scripts 下的工程工具单测（如审计逻辑）
+  const tests = [...discoverTests(functionsDir, repoRoot), ...discoverTests(scriptsDir, repoRoot)].sort();
   if (has('--list')) {
     console.log(`发现 ${tests.length} 个测试套件:`);
     tests.forEach((t, i) => console.log(`  ${i + 1}. ${t}`));
     return 0;
   }
   if (!tests.length) {
-    console.error('未发现任何 *.test.mjs 测试套件，请检查目录: ' + functionsDir);
+    console.error('未发现任何 *.test.mjs 测试套件，请检查目录: ' + functionsDir + ' 与 ' + scriptsDir);
     return 1;
   }
 

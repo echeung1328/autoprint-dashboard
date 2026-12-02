@@ -6,7 +6,9 @@
 # 安全约束（沿用 SEC-13/14/15）：
 #   - permissions 最小化：contents:read + checks:write（报告需要写 Checks）
 #   - actions 固定 major 版本；checkout 不持久化凭据
-#   - 不注入任何 secrets；测试全部为本地 mock，零网络依赖
+#   - 单测/集成测试全部为本地 mock，零网络依赖、零凭证
+#   - #75 A2：真实数据库安全审计单独一步，service_role 经 Secrets 注入；
+#     缺 Secret 时失败退出（禁止静默跳过，吸取 #30 假绿教训）。审计只读，不写库。
 
 name: Test Results
 
@@ -37,8 +39,15 @@ jobs:
           # Node 22.18+ 原生剥离 TypeScript 类型，集成测试直接 import index.ts（零额外依赖）
           node-version: '22'
 
-      - name: 运行统一测试入口（9 套件 / 311 项）
+      - name: 运行统一测试入口（10 套件 / 326 项）
         run: node scripts/run-all-tests.mjs
+
+      # #75 A2：真实 DB 安全审计。只读 RPC，凭证仅经 Secrets 注入，绝不落盘/回显。
+      - name: 数据库安全审计（service_role / 只读）
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://uvqjtvonxwsmhntnyest.supabase.co' }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/audit-db-security.mjs
 
       - name: 汇总用例数写入 Job Summary
         if: always()

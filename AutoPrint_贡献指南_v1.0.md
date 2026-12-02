@@ -1,8 +1,8 @@
-# AutoPrint 系统 - 贡献指南 v1.3
+# AutoPrint 系统 - 贡献指南 v1.4
 
-**文档版本**: V1.3  
+**文档版本**: V1.4  
 **创建日期**: 2026-06-30  
-**最后更新**: 2026-11-27  
+**最后更新**: 2026-12-02  
 **作者**: 高级开发工程师  
 **审核**: 待审核  
 
@@ -16,6 +16,7 @@
 | V1.1 | 2026-11-25 | 第 7 节「测试规范」迭代：对齐项目实际 node 测试体系；新增测试记录透明性要求（关键用例依据+截图索引）、人工测试标注、GitHub 测试记录方式 | 高级开发工程师 |
 | V1.2 | 2026-11-27 | 第 7.6/7.8 节：统一测试入口 `scripts/run-all-tests.mjs`（9 套件 / 311 项）+ JUnit XML + GitHub Actions Checks 报告（issue #66）；纠正历史用例数口径（107/155/156 → 311） | 高级开发工程师 |
 | V1.3 | 2026-11-27 | 修复 CI 告警（run 45969404972）：集成测试改为 Node 22 原生 TypeScript 剥离加载 `index.ts`，移除本机硬编码 esbuild 路径依赖；CI Node 20→22；统一入口对 `SKIP` 显式标红 | 高级开发工程师 |
+| V1.4 | 2026-12-02 | 复盘 #74 P0 漏洞（#75 A1-A3）：新增 §4.x 数据库对象创建安全基线；新增数据库安全审计脚本 `scripts/audit-db-security.mjs`（只读 RPC + service_role）；统一入口扩为 10 套件 / 326 项，CI 增加真实 DB 审计步骤（缺 Secret 显式失败） | 高级开发工程师 |
 
 ---
 
@@ -277,6 +278,35 @@ CREATE INDEX idx_column_name ON "TableName" ("column_name");
 -- 为外键创建索引
 CREATE INDEX idx_foreign_key ON "TableName" ("foreign_key_id");
 ```
+
+#### 4.4.1 数据库对象创建安全基线（强制 / v1.4，复盘 #74 P0）
+
+> 背景：#74 P0 事件——8 张历史备份/快照表 RLS 未启用且 `anon`/`authenticated` 持全权限，
+> 匿名凭公开 anon key 即可读取用户邮箱快照（实测 HTTP 200）。根因是「一次性运维 SQL 建表未走安全基线 + 缺主动巡检」。
+> 凡新建表/快照表/备份表/临时表，**必须**同时满足以下三条，缺一不可：
+
+1. **RLS 必开**：
+```sql
+ALTER TABLE public."YourTable" ENABLE ROW LEVEL SECURITY;
+-- 无策略 = 默认拒绝所有非 service_role 访问，是安全起点；有访问需求再按最小权限建策略
+```
+
+2. **权限最小化**：默认只保留 `postgres` + `service_role`。临时备份表尤其禁止把 DML 权限授予 `anon`/`authenticated`：
+```sql
+REVOKE ALL ON TABLE public."YourTable" FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON TABLE public."YourTable" TO service_role;  -- 按需，仅 service_role
+```
+
+3. **备份/快照表隔离**：一次性备份表优先建在 `private` schema，或建表语句中直接内联上述 RLS + REVOKE；
+   禁止在 `public` schema 裸建 `CREATE TABLE ... AS SELECT`（这是 #74 的原始写法）。
+
+**验收门禁**：
+- 建表后本地跑 `node scripts/audit-db-security.mjs`（需 `SUPABASE_SERVICE_ROLE_KEY`），CRITICAL 必须为 0。
+- CI 已集成真实 DB 只读审计（#75 A2），缺 Secret 或发现 CRITICAL 均显式失败，不允许静默跳过。
+- PR 模板 DoD 清单已加入「数据库变更安全基线」勾选项。
+
+> 注意：审计会将「RLS 已启用但 anon/authenticated 持 DML」列为 WARNING 供人工确认——
+> 业务表若确需客户端写入（如 `ReportAutoPrint`），须在 PR 中说明对应 RLS 策略如何收敛，不可一键忽略。
 
 ---
 
@@ -543,12 +573,12 @@ process.exit(failed === 0 ? 0 : 1);
 - [ ] 图表渲染时间 < 1 秒
 - [ ] 无明显卡顿
 
-### 7.8 统一测试入口（v1.3 / issue #66，已交付）
+### 7.8 统一测试入口（v1.4 / issue #66 + #75，已交付）
 
 **前置条件**：Node 22.18+（原生 TypeScript 剥离）。本地用 `node --version` 确认；CI 已由 workflow 固定为 `22`。
 
 ```bash
-# 一键运行全部 9 个测试套件（约 1.3 秒），产出结构化结果
+# 一键运行全部 10 个测试套件（约 1.6 秒），产出结构化结果
 node scripts/run-all-tests.mjs
 
 # 仅列出套件 / 仅跑某类套件 / dry-run 不写文件
@@ -558,10 +588,11 @@ node scripts/run-all-tests.mjs --no-write
 ```
 
 - 产物：`test-results/junit.xml`（逐用例 JUnit，含名称/状态/耗时/失败详情）+ `test-results/summary.json`（机器可读汇总）。`test-results/` 已加入 `.gitignore`，CI 每次重新生成。
-- 用例数口径：**9 套件 / 311 项**（access_links 156 + email_inbox_poc 107 + promote_approval 48）。历史文档中的 107/155/156 均为部分套件口径，以统一入口输出为准。
+- 用例数口径：**10 套件 / 326 项**（supabase/functions 9 套件 311 项 + scripts/audit-db-security.test.mjs 审计逻辑 15 项）。历史文档中的 107/155/156/311 均为部分口径，以统一入口输出为准。
 - CI：`.github/workflows/test-results.yml` 在 PR 与 develop/master 推送时运行，`checks: write` 最小权限，失败用例在 Checks 内联标注；Job Summary 显示套件/用例/通过/失败汇总。
-- 兼容现存 4 种输出风格（`PASS label` / `PASS — desc` / `PASS name` / `N/N PASS`），新增套件沿用 `check()` 风格即可自动纳入。
+- 兼容现存 4 种输出风格（`PASS label` / `PASS — desc` / `PASS name` / `N/N PASS`），新增套件沿用 `check()` 风格即可自动纳入（自动扫描 `supabase/functions/**` 与 `scripts/*.test.mjs`）。
 - 防静默跳过：套件输出 `SKIP — ...`（如依赖缺失）即使进程 `exit 0` 也被记为失败用例，避免 CI 出现「没跑但全绿」。此规则源于 2026-11-27 的 Actions 告警（本地有 esbuild、CI 无依赖，3 个集成套件被静默跳过）。
+- 数据库安全审计（#75 A2）：CI 在单测后单独执行 `node scripts/audit-db-security.mjs`（只读 RPC，凭证经 `SUPABASE_SERVICE_ROLE_KEY` Secret 注入）。缺 Secret 或发现 CRITICAL 均显式 exit 1，不允许静默跳过——沿用 #30 假绿教训。仓库当前未配置该 Secret，需项目负责人按提示添加后 CI 才会绿。
 
 ### 7.9 改进路线（后续迭代）
 
