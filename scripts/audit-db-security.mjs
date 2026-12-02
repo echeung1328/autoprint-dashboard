@@ -19,7 +19,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { analyzeSnapshot, SELF_TEST_FIXTURES, renderReport } from './audit-db-security.logic.mjs';
+import { analyzeSnapshot, SELF_TEST_FIXTURES, renderReport, buildAuthHeaders } from './audit-db-security.logic.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -58,11 +58,7 @@ async function fetchSnapshot() {
   try {
     res = await fetch(`${url}/rest/v1/rpc/audit_db_security`, {
       method: 'POST',
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
-      },
+      headers: buildAuthHeaders(key),
       body: '{}',
       signal: AbortSignal.timeout(15000),
     });

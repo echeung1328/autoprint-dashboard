@@ -9,6 +9,19 @@
 const CRITICAL = 'critical';
 const WARNING = 'warning';
 
+// 构造 Supabase REST/RPC 认证 header，兼容两代 key（Supabase 2026 迁移期）：
+//   - 新版 sb_secret_... ：非 JWT，只放 apikey header；不当 Bearer 用（官方文档）
+//   - 旧版 eyJ... (legacy service_role JWT)：apikey + Authorization: Bearer 均可
+// 两代 key 都映射到 service_role role（BYPASSRLS），只读审计足够。
+export function buildAuthHeaders(key) {
+  const k = String(key || '').trim();
+  const headers = { apikey: k, 'Content-Type': 'application/json' };
+  if (k.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${k}`;
+  }
+  return headers;
+}
+
 export function analyzeSnapshot(snapshot) {
   const findings = [];
   const tables = Array.isArray(snapshot?.tables) ? snapshot.tables : [];
